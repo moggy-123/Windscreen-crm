@@ -81,7 +81,7 @@ const RETURN_VIEW_KEY = "wscrm_return_view";
 
 // Bump this every time a new version is shipped, so it's obvious from the app
 // itself (Home screen footer + Settings) whether a deploy actually landed.
-const BUILD_NUMBER = "B205 · 18 Nov 2026";
+const BUILD_NUMBER = "B206 · 6 Dec 2026";
 // Not VAT registered, so the "Apply 20% VAT" tickbox is hidden on invoices.
 // If you become VAT registered, change false to true and the tickbox comes back.
 const VAT_REGISTERED = false;
@@ -2608,6 +2608,7 @@ function VehicleForm({ data, customerId, onClose, editVehicle }) {
   const [make,  setMake]  = useState(editVehicle?.make  || "");
   const [model, setModel] = useState(editVehicle?.model || "");
   const [reg,   setReg]   = useState(editVehicle?.reg   || "");
+  const [colour, setColour] = useState(editVehicle?.colour || "");
 
   async function save() {
     if (!reg) return;
@@ -2617,20 +2618,21 @@ function VehicleForm({ data, customerId, onClose, editVehicle }) {
     const vehicles = [...data.vehicles];
     if (editVehicle) {
       const idx = vehicles.findIndex(v => v.id === editVehicle.id);
-      vehicles[idx] = { ...editVehicle, make, model, reg: reg.toUpperCase() };
+      vehicles[idx] = { ...editVehicle, make, model, colour, reg: reg.toUpperCase() };
     } else {
-      vehicles.push({ id:uid(), customerId, make, model, reg:reg.toUpperCase() });
+      vehicles.push({ id:uid(), customerId, make, model, colour, reg:reg.toUpperCase() });
     }
     await saveAndReload({ ...data, vehicles }, { screen:"customerDetail", id:customerId });
   }
   return (
     <Modal title={editVehicle ? "Edit Vehicle" : "Add Vehicle"} onClose={onClose}>
-      <PlateSnap onFound={v => { if (v.reg) setReg(v.reg); if (v.make) setMake(v.make); if (v.model) setModel(v.model); }} />
+      <PlateSnap onFound={v => { if (v.reg) setReg(v.reg); if (v.make) setMake(v.make); if (v.model) setModel(v.model); if (v.colour) setColour(v.colour); }} />
       <Field label="Registration" required><Input value={reg} onChange={setReg} placeholder="AB12 CDE" /></Field>
       <RegAlreadyOnFile data={data} reg={reg} excludeId={editVehicle?.id} customerId={editVehicle?.customerId || customerId} />
-      <RegLookup reg={reg} onFound={v => { setMake(v.make || make); setModel(v.model || model); }} />
+      <RegLookup reg={reg} onFound={v => { setMake(v.make || make); setModel(v.model || model); setColour(v.colour || colour); }} />
       <Field label="Make"><Input value={make} onChange={setMake} placeholder="Ford" /></Field>
       <Field label="Model"><Input value={model} onChange={setModel} placeholder="Focus" /></Field>
+      <Field label="Colour"><Input value={colour} onChange={setColour} placeholder="Silver" /></Field>
       <Btn onClick={save} style={{ width:"100%", justifyContent:"center" }} disabled={!reg}>Save Vehicle</Btn>
     </Modal>
   );
@@ -4029,20 +4031,22 @@ function InlineNewVehicleModal({ data, customerId, onUseExisting, onSave, onClos
   const [make,  setMake]  = useState("");
   const [model, setModel] = useState("");
   const [reg,   setReg]   = useState("");
+  const [colour, setColour] = useState("");
 
   function save() {
     if (!reg) return;
-    onSave({ id: uid(), make, model, reg: reg.toUpperCase(), createdAt: Date.now() });
+    onSave({ id: uid(), make, model, colour, reg: reg.toUpperCase(), createdAt: Date.now() });
   }
 
   return (
     <Modal title="Add Vehicle" onClose={onClose}>
-      <PlateSnap onFound={v => { if (v.reg) setReg(v.reg); if (v.make) setMake(v.make); if (v.model) setModel(v.model); }} />
+      <PlateSnap onFound={v => { if (v.reg) setReg(v.reg); if (v.make) setMake(v.make); if (v.model) setModel(v.model); if (v.colour) setColour(v.colour); }} />
       <Field label="Registration" required><Input value={reg} onChange={setReg} placeholder="AB12 CDE" /></Field>
       <RegAlreadyOnFile data={data} reg={reg} customerId={customerId} onUseExisting={onUseExisting} />
-      <RegLookup reg={reg} onFound={v => { setMake(v.make || make); setModel(v.model || model); }} />
+      <RegLookup reg={reg} onFound={v => { setMake(v.make || make); setModel(v.model || model); setColour(v.colour || colour); }} />
       <Field label="Make"><Input value={make} onChange={setMake} placeholder="Ford" /></Field>
       <Field label="Model"><Input value={model} onChange={setModel} placeholder="Focus" /></Field>
+      <Field label="Colour"><Input value={colour} onChange={setColour} placeholder="Silver" /></Field>
       <Btn onClick={save} style={{ width:"100%", justifyContent:"center" }} disabled={!reg}>Add Vehicle</Btn>
       <p style={{ fontSize:11, color:"#9CA3AF", marginTop:8, textAlign:"center" }}>Saved together with the job when you tap Save below — nothing else on this form will be lost.</p>
     </Modal>
