@@ -134,7 +134,7 @@ const inspectionToDb = insp => ({
   id: insp.id, customer_id: insp.customerId || null,
   site_name: insp.siteName || "", contact_name: insp.contactName || "",
   contact_email: insp.contactEmail || "", contact_phone: insp.contactPhone || "",
-  address: insp.address || "", date: insp.date || null, notes: insp.notes || "",
+  address: insp.address || "", date: insp.date || null, insp_time: insp.time || "", notes: insp.notes || "",
   vehicles: insp.vehicles || [],
   updated_at: insp.updatedAt || Date.now(),
   created_at: insp.createdAt || new Date().toISOString(),
@@ -142,7 +142,7 @@ const inspectionToDb = insp => ({
 const inspectionFromDb = r => ({
   id: r.id, customerId: r.customer_id, siteName: r.site_name, contactName: r.contact_name,
   contactEmail: r.contact_email, contactPhone: r.contact_phone, address: r.address,
-  date: r.date, notes: r.notes, vehicles: r.vehicles || [],
+  date: r.date, time: r.insp_time || "", notes: r.notes, vehicles: r.vehicles || [],
   updatedAt: r.updated_at, createdAt: r.created_at,
 });
 
