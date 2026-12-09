@@ -81,7 +81,7 @@ const RETURN_VIEW_KEY = "wscrm_return_view";
 
 // Bump this every time a new version is shipped, so it's obvious from the app
 // itself (Home screen footer + Settings) whether a deploy actually landed.
-const BUILD_NUMBER = "B206 · 6 Dec 2026";
+const BUILD_NUMBER = "B207 · 9 Dec 2026";
 // Not VAT registered, so the "Apply 20% VAT" tickbox is hidden on invoices.
 // If you become VAT registered, change false to true and the tickbox comes back.
 const VAT_REGISTERED = false;
@@ -1098,8 +1098,8 @@ function Dashboard({ data, setView, notifStatus, requestNotifications }) {
     .sort((a,b) => a.dueDate.localeCompare(b.dueDate));
   // Site inspections booked for today or in the future
   const upcomingInspections = (data.inspections || [])
-    .filter(i => i.date && i.date >= todayStr)
-    .sort((a,b) => a.date.localeCompare(b.date));
+    .filter(i => i.date && i.date >= todayStr && !inspectionProgress(data, i).archived)
+    .sort((a,b) => (a.date + (a.time || "99")).localeCompare(b.date + (b.time || "99")));
   // Trade customers with at least one invoice more than 30 days old, still unpaid
   const oneMonthAgo = (() => { const d = new Date(); d.setMonth(d.getMonth()-1); return d.toISOString().split("T")[0]; })();
   const overdueTradeCustomers = data.customers.filter(c => c.custType === "Trade").filter(c => {
@@ -1197,7 +1197,7 @@ function Dashboard({ data, setView, notifStatus, requestNotifications }) {
                 <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center" }}>
                   <div>
                     <div style={{ fontWeight:700, fontSize:15, color:"#111827" }}>{name}</div>
-                    <div style={{ fontSize:13, color:"#6B7280", marginTop:2 }}>{insp.date === todayStr ? "Today" : fmtDate(insp.date)} · {(insp.vehicles||[]).length} vehicle{(insp.vehicles||[]).length===1?"":"s"} logged so far</div>
+                    <div style={{ fontSize:13, color:"#6B7280", marginTop:2 }}>{insp.date === todayStr ? "Today" : fmtDate(insp.date)}{insp.time ? ` · ${insp.time}` : ""} · {(insp.vehicles||[]).length} vehicle{(insp.vehicles||[]).length===1?"":"s"} logged so far</div>
                   </div>
                   <span style={{ fontSize:11, fontWeight:700, color:"#1E3A5F", background:"#EFF6FF", padding:"3px 8px", borderRadius:6 }}>{insp.date === todayStr ? "TODAY" : "BOOKED"}</span>
                 </div>
@@ -1230,6 +1230,9 @@ function Dashboard({ data, setView, notifStatus, requestNotifications }) {
       <div style={{ marginTop:16 }}>
         <Btn onClick={() => setView({ screen:"newJob" })} variant="amber" style={{ width:"100%", justifyContent:"center" }}>
           <Icon name="plus" size={16} /> New Job
+        </Btn>
+        <Btn onClick={() => setView({ screen:"newInspection" })} variant="ghost" style={{ width:"100%", justifyContent:"center", marginTop:10 }}>
+          🔍 Book Site Inspection
         </Btn>
       </div>
 
@@ -2814,7 +2817,7 @@ function InspectionVehicleForm({ data, onSave, onClose, editVehicle }) {
 }
 
 // New Inspection — builds the vehicle list locally while walking round, saves once at the end
-function InspectionForm({ data, setView, prefillCustomerId }) {
+function InspectionForm({ data, setView, prefillCustomerId, prefillDate }) {
   const [mode, setMode]             = useState("existing");
   const [customerId, setCustomerId] = useState(prefillCustomerId || "");
   const [custSearch, setCustSearch] = useState("");
@@ -2823,7 +2826,8 @@ function InspectionForm({ data, setView, prefillCustomerId }) {
   const [contactPhone, setContactPhone] = useState("");
   const [contactEmail, setContactEmail] = useState("");
   const [address, setAddress]           = useState("");
-  const [date, setDate]                 = useState(todayISO());
+  const [date, setDate]                 = useState(prefillDate || todayISO());
+  const [time, setTime]                 = useState("");
   const [notes, setNotes]               = useState("");
   const [vehicles, setVehicles]         = useState([]);
   const [showVehicleForm, setShowVehicleForm] = useState(false);
@@ -2840,6 +2844,8 @@ function InspectionForm({ data, setView, prefillCustomerId }) {
   function removeVehicle(id) { if (!window.confirm("Remove this vehicle from the inspection?")) return; plateDel(id).catch(() => {}); setVehicles(vs => vs.filter(x => x.id !== id)); }
 
   const canSave = mode === "existing" ? !!customerId : !!siteName.trim();
+  // A future date (or nothing logged yet on a later day) reads as a booking
+  const isBooking = date > todayISO();
 
   async function save() {
     if (!canSave) return;
@@ -2851,11 +2857,11 @@ function InspectionForm({ data, setView, prefillCustomerId }) {
       contactPhone: mode === "existing" ? "" : contactPhone,
       contactEmail: mode === "existing" ? "" : contactEmail,
       address: mode === "existing" ? "" : address,
-      date, notes, vehicles,
+      date, time, notes, vehicles,
       createdAt: todayISO(),
     };
     try {
-      await saveAndReload({ ...data, inspections: [...(data.inspections||[]), inspection] });
+      await saveAndReload({ ...data, inspections: [...(data.inspections||[]), inspection] }, { screen:"inspectionDetail", id: inspection.id });
     } catch (e) {
       alert("Save failed: " + (e?.message || e));
     }
@@ -2866,7 +2872,8 @@ function InspectionForm({ data, setView, prefillCustomerId }) {
       <div style={{ marginBottom:16 }}>
         <Btn variant="ghost" size="sm" onClick={() => setView({ screen:"inspections" })}><Icon name="back" size={14} /> Back</Btn>
       </div>
-      <h2 style={{ fontSize:18, fontWeight:800, color:"#1E3A5F", margin:"0 0 12px" }}>New Site Inspection</h2>
+      <h2 style={{ fontSize:18, fontWeight:800, color:"#1E3A5F", margin:"0 0 4px" }}>{isBooking ? "Book Site Inspection" : "New Site Inspection"}</h2>
+      <p style={{ fontSize:13, color:"#6B7280", margin:"0 0 12px" }}>Booking one for later? Pick the date and time and save — add the vehicles when you're there.</p>
 
       <div style={{ display:"flex", gap:8, marginBottom:14 }}>
         <button onClick={() => setMode("existing")} style={{ flex:1, padding:"10px", borderRadius:8, border: mode==="existing" ? "2px solid #1E3A5F" : "1.5px solid #E5E7EB", background: mode==="existing" ? "#EFF6FF" : "#fff", fontWeight:700, fontSize:13, cursor:"pointer", color:"#1E3A5F" }}>Existing Customer</button>
@@ -2908,14 +2915,21 @@ function InspectionForm({ data, setView, prefillCustomerId }) {
         </>
       )}
 
-      <Field label="Inspection Date"><Input type="date" value={date} onChange={setDate} /></Field>
+      <div style={{ display:"flex", gap:10 }}>
+        <div style={{ flex:1 }}><Field label="Inspection Date"><Input type="date" value={date} onChange={setDate} /></Field></div>
+        <div style={{ flex:1 }}><Field label="Time"><Input type="time" value={time} onChange={setTime} /></Field></div>
+      </div>
+      {(() => {
+        const blocked = getTimeOffFor(date, data.timeOff, time);
+        return blocked ? <p style={{ fontSize:12, color:"#B45309", background:"#FFFBEB", border:"1px solid #FDE68A", borderRadius:8, padding:"8px 10px", margin:"-4px 0 10px" }}>🏖️ You've marked yourself unavailable then{blocked.reason ? ` — ${blocked.reason}` : ""}</p> : null;
+      })()}
       <Field label="Notes"><Input value={notes} onChange={setNotes} placeholder="Any notes…" /></Field>
 
       <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", margin:"18px 0 8px" }}>
         <h3 style={{ margin:0, fontSize:14, fontWeight:700, color:"#374151", textTransform:"uppercase", letterSpacing:"0.05em" }}>Vehicles Found ({vehicles.length})</h3>
         <Btn size="sm" onClick={() => { setEditingVehicle(null); setShowVehicleForm(true); }}><Icon name="plus" size={13} /> Add</Btn>
       </div>
-      {vehicles.length === 0 && <p style={{ fontSize:13, color:"#9CA3AF" }}>Walk around and tap "Add" for each damaged vehicle you find.</p>}
+      {vehicles.length === 0 && <p style={{ fontSize:13, color:"#9CA3AF" }}>{isBooking ? "Nothing to add yet — on the day, open the inspection and tap \"Add\" for each damaged vehicle." : "Walk around and tap \"Add\" for each damaged vehicle you find."}</p>}
       {vehicles.map(v => (
         <Card key={v.id}>
           <div onClick={() => { setEditingVehicle(v); setShowVehicleForm(true); }} style={{ cursor:"pointer" }}>
@@ -2940,7 +2954,7 @@ function InspectionForm({ data, setView, prefillCustomerId }) {
         </Card>
       ))}
 
-      <Btn onClick={save} disabled={!canSave} style={{ width:"100%", justifyContent:"center", marginTop:18 }}>💾 Save Inspection</Btn>
+      <Btn onClick={save} disabled={!canSave} style={{ width:"100%", justifyContent:"center", marginTop:18 }}>{isBooking ? "📅 Book Inspection" : "💾 Save Inspection"}</Btn>
 
       {showVehicleForm && (
         <InspectionVehicleForm
@@ -3364,6 +3378,7 @@ function InspectionDetail({ data, id, setView, from }) {
   const [editingVehicle, setEditingVehicle]   = useState(null);
   const [showReport, setShowReport]           = useState(false);
   const [showBooking, setShowBooking]         = useState(false);
+  const [showEditBooking, setShowEditBooking] = useState(false);
   if (!inspection) return <p>Not found</p>;
 
   const customer = inspection.customerId ? data.customers.find(c => c.id === inspection.customerId) : null;
@@ -3401,7 +3416,11 @@ function InspectionDetail({ data, id, setView, from }) {
       </div>
       <Card>
         <div style={{ fontWeight:800, fontSize:20, color:"#1E3A5F" }}>{displayName || "Site Inspection"}</div>
-        <div style={{ fontSize:13, color:"#6B7280", marginTop:4 }}>{fmtDate(inspection.date)}</div>
+        <div style={{ display:"flex", alignItems:"center", gap:8, marginTop:4, flexWrap:"wrap" }}>
+          <div style={{ fontSize:14, color:"#374151", fontWeight:600 }}>📅 {fmtDate(inspection.date)}{inspection.time ? ` · ${inspection.time}` : ""}</div>
+          {inspection.date >= todayISO() && (inspection.vehicles||[]).length === 0 && <span style={{ fontSize:10, fontWeight:700, color:"#1E3A5F", background:"#EFF6FF", padding:"3px 8px", borderRadius:6 }}>{inspection.date === todayISO() ? "TODAY" : "BOOKED"}</span>}
+        </div>
+        {customer && (customer.phone || customer.town) && <div style={{ fontSize:13, color:"#6B7280", marginTop:4 }}>{[customer.town, customer.phone].filter(Boolean).join(" · ")}</div>}
         {!customer && inspection.contactName && <div style={{ fontSize:13, color:"#6B7280", marginTop:4 }}>Contact: {inspection.contactName}</div>}
         {!customer && inspection.contactPhone && <div style={{ fontSize:13, color:"#6B7280" }}>{inspection.contactPhone}</div>}
         {!customer && inspection.contactEmail && <div style={{ fontSize:13, color:"#6B7280" }}>{inspection.contactEmail}</div>}
@@ -3418,6 +3437,8 @@ function InspectionDetail({ data, id, setView, from }) {
           );
         })()}
         <div style={{ display:"flex", gap:8, marginTop:12, flexWrap:"wrap" }}>
+          <Btn size="sm" variant="ghost" onClick={() => setShowEditBooking(true)}>✏️ Date / Time</Btn>
+          <Btn size="sm" variant="ghost" onClick={() => addInspectionToCalendar(inspection, customer)}>📅 Add to Calendar</Btn>
           <Btn size="sm" onClick={() => setShowReport(true)} disabled={(inspection.vehicles||[]).length===0}>📄 Send Report</Btn>
           <Btn size="sm" variant="ghost" onClick={() => setShowBooking(true)} disabled={(inspection.vehicles||[]).length===0}>✅ Book Vehicles In</Btn>
           <Btn size="sm" variant="danger" onClick={deleteInspection}><Icon name="trash" size={13} /> Delete</Btn>
@@ -3472,8 +3493,75 @@ function InspectionDetail({ data, id, setView, from }) {
       )}
       {showReport && <SendReportModal data={data} inspection={inspection} onClose={() => setShowReport(false)} />}
       {showBooking && <BookVehiclesModal data={data} inspection={inspection} onClose={() => setShowBooking(false)} />}
+      {showEditBooking && <EditInspectionBookingModal data={data} inspection={inspection} onClose={() => setShowEditBooking(false)} />}
     </div>
   );
+}
+
+// Change when a site inspection is booked for (date, time, notes)
+function EditInspectionBookingModal({ data, inspection, onClose }) {
+  const [date, setDate]   = useState(inspection.date || todayISO());
+  const [time, setTime]   = useState(inspection.time || "");
+  const [notes, setNotes] = useState(inspection.notes || "");
+  async function save() {
+    const inspections = (data.inspections || []).map(i => i.id === inspection.id ? { ...i, date, time, notes } : i);
+    try { await saveAndReload({ ...data, inspections }, { screen:"inspectionDetail", id: inspection.id }); }
+    catch (e) { alert("Save failed: " + (e?.message || e)); }
+  }
+  const blocked = getTimeOffFor(date, data.timeOff, time);
+  return (
+    <Modal title="Inspection Date & Time" onClose={onClose}>
+      <div style={{ display:"flex", gap:10 }}>
+        <div style={{ flex:1 }}><Field label="Date"><Input type="date" value={date} onChange={setDate} /></Field></div>
+        <div style={{ flex:1 }}><Field label="Time"><Input type="time" value={time} onChange={setTime} /></Field></div>
+      </div>
+      {blocked && <p style={{ fontSize:12, color:"#B45309", background:"#FFFBEB", border:"1px solid #FDE68A", borderRadius:8, padding:"8px 10px", margin:"-4px 0 10px" }}>🏖️ You've marked yourself unavailable then{blocked.reason ? ` — ${blocked.reason}` : ""}</p>}
+      <Field label="Notes"><Input value={notes} onChange={setNotes} placeholder="Any notes…" /></Field>
+      <Btn onClick={save} disabled={!date} style={{ width:"100%", justifyContent:"center", marginTop:8 }}>💾 Save</Btn>
+    </Modal>
+  );
+}
+
+// Add a booked site inspection to the phone's own calendar (.ics), like jobs
+function addInspectionToCalendar(insp, customer) {
+  if (!insp.date) { alert("Inspection has no date set."); return; }
+  const [y, m, d] = insp.date.split("-").map(Number);
+  const [h, min]  = insp.time ? insp.time.split(":").map(Number) : [9, 0];
+  const start = new Date(y, m - 1, d, h, min, 0);
+  const end   = new Date(start.getTime() + 60 * 60 * 1000);
+  const pad = n => String(n).padStart(2, "0");
+  const icsDate = dt => `${dt.getFullYear()}${pad(dt.getMonth()+1)}${pad(dt.getDate())}T${pad(dt.getHours())}${pad(dt.getMinutes())}00`;
+  const name = customer ? (customer.company || customer.companyContact || "Customer") : (insp.siteName || "Site");
+  const address = customer
+    ? [customer.address1, customer.address2, customer.town, customer.postcode].filter(Boolean).join(", ")
+    : (insp.address || "");
+  const postcode = customer ? (customer.postcode || "").trim().toUpperCase() : "";
+  const contact = customer ? "" : [insp.contactName, insp.contactPhone].filter(Boolean).join(" · ");
+  const notes = [
+    contact ? `Contact: ${contact}` : "",
+    address ? `Address: ${address}` : "",
+    insp.notes ? `Notes: ${insp.notes}` : "",
+  ].filter(Boolean).join("\\n");
+  const ics = [
+    "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Windscreen Repairs Bristol//CRM//EN",
+    "BEGIN:VEVENT",
+    `UID:${insp.id}@windscreen-crm`,
+    `DTSTAMP:${icsDate(new Date())}`,
+    `DTSTART:${icsDate(start)}`,
+    `DTEND:${icsDate(end)}`,
+    `SUMMARY:Site Inspection — ${name}`,
+    (postcode || address) ? `LOCATION:${postcode || address}` : "",
+    notes ? `DESCRIPTION:${notes}` : "",
+    "BEGIN:VALARM", "TRIGGER:-PT1H", "ACTION:DISPLAY", `DESCRIPTION:Site Inspection — ${name}`, "END:VALARM",
+    "END:VEVENT", "END:VCALENDAR",
+  ].filter(Boolean).join("\r\n");
+  const blob = new Blob([ics], { type: "text/calendar;charset=utf-8" });
+  const url  = URL.createObjectURL(blob);
+  const a    = document.createElement("a");
+  a.href     = url;
+  a.download = `inspection-${insp.date}-${name.replace(/\s+/g, "-")}.ics`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 // ── Jobs List ─────────────────────────────────────────────────────────────────
@@ -3518,7 +3606,10 @@ function JobsList({ data, setView, initialFilter }) {
     <div>
       <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:14 }}>
         <h2 style={{ margin:0, fontSize:20, fontWeight:800, color:"#1E3A5F" }}>Jobs</h2>
-        <Btn size="sm" onClick={() => setView({ screen:"newJob" })}><Icon name="plus" size={14} /> New</Btn>
+        <div style={{ display:"flex", gap:8 }}>
+          <Btn size="sm" variant="ghost" onClick={() => setView({ screen:"newInspection" })}>🔍 Inspection</Btn>
+          <Btn size="sm" onClick={() => setView({ screen:"newJob" })}><Icon name="plus" size={14} /> New</Btn>
+        </div>
       </div>
       {anyOverdue && (
         <div style={{ background:"#DC2626", color:"#fff", borderRadius:10, padding:"10px 14px", marginBottom:12, fontSize:14, fontWeight:700 }}>
@@ -6076,6 +6167,20 @@ function scheduleNotifications(data) {
     }
   });
 
+  // 1 hour before each site inspection booked today
+  (data.inspections || []).filter(i => i.date === today && i.time).forEach(insp => {
+    const [h, m] = insp.time.split(":").map(Number);
+    const at = new Date(); at.setHours(h, m, 0, 0);
+    const msToAlert = at - 60 * 60 * 1000 - now;
+    if (msToAlert > 0) {
+      const cust = insp.customerId ? data.customers.find(c => c.id === insp.customerId) : null;
+      const name = cust ? (cust.company || cust.companyContact) : (insp.siteName || "Site");
+      window._crmTimers.push(setTimeout(() => {
+        sendNotification(`🔍 Site inspection in 1 hour — ${insp.time}`, name || "Site inspection");
+      }, msToAlert));
+    }
+  });
+
   // (Reminder alerts now come from the phone's Calendar — see addReminderToCalendar.)
 }
 
@@ -6096,6 +6201,29 @@ function CalendarView({ data, setView, device }) {
     (jobsByDate[j.date] = jobsByDate[j.date] || []).push(j);
   });
   Object.values(jobsByDate).forEach(arr => arr.sort((a,b) => (a.jobTime||"").localeCompare(b.jobTime||"")));
+  // Site inspections on the calendar too (archived ones — all repaired — are left off)
+  const inspByDate = {};
+  (data.inspections || []).forEach(i => {
+    if (!i.date || inspectionProgress(data, i).archived) return;
+    (inspByDate[i.date] = inspByDate[i.date] || []).push(i);
+  });
+  Object.values(inspByDate).forEach(arr => arr.sort((a,b) => (a.time||"").localeCompare(b.time||"")));
+  const inspName = i => {
+    const c = i.customerId ? data.customers.find(x => x.id === i.customerId) : null;
+    return c ? (c.company || c.companyContact || "Inspection") : (i.siteName || "Site inspection");
+  };
+  const InspCard = ({ i, big }) => (
+    <Card onClick={() => setView({ screen:"inspectionDetail", id:i.id, from:{ screen:"calendar" } })} style={{ borderLeft:"4px solid #2563EB" }}>
+      <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center" }}>
+        <div>
+          {big ? <div style={{ fontWeight:700, fontSize:16, color:"#1E3A5F" }}>{i.time || "—"}</div> : null}
+          <div style={{ fontWeight:600, fontSize:14, marginTop: big ? 2 : 0 }}>{!big && i.time ? i.time + " · " : ""}{inspName(i)}</div>
+          <div style={{ fontSize:12, color:"#9CA3AF", marginTop:1 }}>Site inspection{(i.vehicles||[]).length ? ` · ${(i.vehicles||[]).length} vehicle(s) logged` : ""}</div>
+        </div>
+        <span style={{ fontSize:10, fontWeight:700, color:"#fff", background:"#2563EB", padding:"3px 8px", borderRadius:6 }}>🔍 INSPECTION</span>
+      </div>
+    </Card>
+  );
 
   const toISO = (y, m, d) => `${y}-${String(m+1).padStart(2,"0")}-${String(d).padStart(2,"0")}`;
   const todayISO = toISO(today.getFullYear(), today.getMonth(), today.getDate());
@@ -6128,6 +6256,7 @@ function CalendarView({ data, setView, device }) {
             if (d === null) return <div key={"e"+i} />;
             const iso = toISO(year, month, d);
             const dayJobs = jobsByDate[iso] || [];
+            const dayInsp = inspByDate[iso] || [];
             const isToday = iso === todayISO;
             const dayOff = getTimeOffFor(iso, data.timeOff);
             return (
@@ -6137,16 +6266,22 @@ function CalendarView({ data, setView, device }) {
                 <div style={{ fontSize:device==="phone"?13:15, fontWeight:700, color: isToday ? "#2563EB" : "#374151" }}>{d}</div>
                 {device === "phone" ? (
                   // Compact on phone: number of jobs that day (jobs, not repairs) in a bright badge
-                  dayJobs.length > 0 && (
-                    <div style={{ flex:1, display:"flex", alignItems:"center", justifyContent:"center" }}>
-                      <div style={{ minWidth:24, height:24, padding:"0 6px", borderRadius:12, background:"#F97316", color:"#fff", fontSize:14, fontWeight:800, display:"flex", alignItems:"center", justifyContent:"center", boxShadow:"0 1px 3px rgba(249,115,22,.45)", boxSizing:"border-box" }}>
+                  (dayJobs.length > 0 || dayInsp.length > 0) && (
+                    <div style={{ flex:1, display:"flex", alignItems:"center", justifyContent:"center", gap:2, flexWrap:"wrap" }}>
+                      {dayJobs.length > 0 && <div style={{ minWidth:24, height:24, padding:"0 6px", borderRadius:12, background:"#F97316", color:"#fff", fontSize:14, fontWeight:800, display:"flex", alignItems:"center", justifyContent:"center", boxShadow:"0 1px 3px rgba(249,115,22,.45)", boxSizing:"border-box" }}>
                         {dayJobs.length}
-                      </div>
+                      </div>}
+                      {dayInsp.length > 0 && <div title="Site inspection" style={{ width:10, height:10, borderRadius:5, background:"#2563EB" }} />}
                     </div>
                   )
                 ) : (
                   // Roomy: job labels on tablet/desktop
                   <>
+                    {dayInsp.map(i => (
+                      <div key={i.id} style={{ fontSize:9, fontWeight:600, color:"#fff", background:"#2563EB", borderRadius:3, padding:"1px 3px", marginTop:2, overflow:"hidden", whiteSpace:"nowrap", textOverflow:"ellipsis" }}>
+                        🔍 {i.time ? i.time + " " : ""}{inspName(i)}
+                      </div>
+                    ))}
                     {dayJobs.slice(0,maxEntries).map(j => (
                       <div key={j.id} style={{ fontSize:9, fontWeight:600, color:"#fff", background:(STATUS_META[j.status]||STATUS_META.Booked).color, borderRadius:3, padding:"1px 3px", marginTop:2, overflow:"hidden", whiteSpace:"nowrap", textOverflow:"ellipsis" }}>
                         {j.jobTime ? j.jobTime + " " : ""}{custName(j)}
@@ -6206,6 +6341,7 @@ function CalendarView({ data, setView, device }) {
           </div>
           <Btn size="sm" variant="ghost" onClick={nextDay}>›</Btn>
         </div>
+        {d >= todayISO && <Btn size="sm" variant="ghost" onClick={() => setView({ screen:"newInspection", prefillDate:d })} style={{ width:"100%", justifyContent:"center", marginBottom:12 }}>🔍 Book Site Inspection this day</Btn>}
         {(() => {
           const dayOff = getTimeOffFor(d, data.timeOff);
           if (!dayOff) return null;
@@ -6215,7 +6351,8 @@ function CalendarView({ data, setView, device }) {
             </p>
           );
         })()}
-        {dayJobs.length === 0 && <p style={{ fontSize:14, color:"#9CA3AF", textAlign:"center", marginTop:30 }}>No jobs on this day</p>}
+        {dayJobs.length === 0 && !(inspByDate[d] || []).length && <p style={{ fontSize:14, color:"#9CA3AF", textAlign:"center", marginTop:30 }}>No jobs on this day</p>}
+        {(inspByDate[d] || []).map(i => <InspCard key={i.id} i={i} big />)}
         {dayJobs.map(j => (
           <Card key={j.id} onClick={() => setView({ screen:"jobDetail", id:j.id })}>
             <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center" }}>
@@ -6243,7 +6380,7 @@ function CalendarView({ data, setView, device }) {
       (timeOffByDate[showOn] = timeOffByDate[showOn] || []).push(t);
     });
 
-    const upcoming = [...new Set([...Object.keys(jobsByDate), ...Object.keys(timeOffByDate)])].filter(d => d >= todayISO).sort();
+    const upcoming = [...new Set([...Object.keys(jobsByDate), ...Object.keys(timeOffByDate), ...Object.keys(inspByDate)])].filter(d => d >= todayISO).sort();
     if (upcoming.length === 0) return <p style={{ fontSize:13, color:"#9CA3AF", textAlign:"center", marginTop:30 }}>Nothing scheduled</p>;
     return (
       <div>
@@ -6260,6 +6397,7 @@ function CalendarView({ data, setView, device }) {
                 {t.reason && <div style={{ fontSize:12, color:"#92400E" }}>{t.reason}</div>}
               </Card>
             ))}
+            {(inspByDate[date] || []).map(i => <InspCard key={i.id} i={i} />)}
             {(jobsByDate[date] || []).map(j => (
               <Card key={j.id} onClick={() => setView({ screen:"jobDetail", id:j.id })}>
                 <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center" }}>
@@ -9101,7 +9239,7 @@ function AuthenticatedApp() {
         {view.screen==="newJob"         && <JobsList       data={data} setView={setView} />}
         {view.screen==="invoices"       && <InvoicesList   data={data} setView={setView} initialFilter={view.filter} />}
         {view.screen==="inspections"       && <InspectionsList data={data} setView={setView} />}
-        {view.screen==="newInspection"     && <InspectionForm  data={data} setView={setView} prefillCustomerId={view.prefillCustomerId} />}
+        {view.screen==="newInspection"     && <InspectionForm  data={data} setView={setView} prefillCustomerId={view.prefillCustomerId} prefillDate={view.prefillDate} />}
         {view.screen==="inspectionDetail"  && <InspectionDetail data={data} id={view.id} setView={setView} from={view.from} />}
       </div>
 
