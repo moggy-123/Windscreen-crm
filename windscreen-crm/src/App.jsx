@@ -81,7 +81,7 @@ const RETURN_VIEW_KEY = "wscrm_return_view";
 
 // Bump this every time a new version is shipped, so it's obvious from the app
 // itself (Home screen footer + Settings) whether a deploy actually landed.
-const BUILD_NUMBER = "B207 · 9 Dec 2026";
+const BUILD_NUMBER = "B208 · 9 Dec 2026";
 // Not VAT registered, so the "Apply 20% VAT" tickbox is hidden on invoices.
 // If you become VAT registered, change false to true and the tickbox comes back.
 const VAT_REGISTERED = false;
@@ -1076,6 +1076,54 @@ function RemindersView({ data, setView }) {
   );
 }
 
+// ── Site inspections in the job lists ────────────────────────────────────────
+// An inspection is "due" until you've been and logged vehicles on it. Due ones show in
+// Open; any not-archived inspection dated today shows in Today — so you can see them
+// when booking other jobs in.
+function inspectionIsDue(data, i) {
+  return !!i.date && (i.vehicles || []).length === 0 && !inspectionProgress(data, i).archived;
+}
+function todaysInspections(data, todayStr) {
+  return (data.inspections || []).filter(i => i.date === todayStr && !inspectionProgress(data, i).archived);
+}
+// Mix jobs and inspections into one list, soonest first (date, then time; no time sinks)
+function mixJobsAndInspections(jobs, inspections, newestFirst) {
+  const items = [
+    ...jobs.map(j => ({ kind:"job", id:j.id, date:j.date || "", time:j.jobTime || "", job:j })),
+    ...inspections.map(i => ({ kind:"insp", id:i.id, date:i.date || "", time:i.time || "", insp:i })),
+  ];
+  return items.sort((a, b) => {
+    const dc = newestFirst ? b.date.localeCompare(a.date) : a.date.localeCompare(b.date);
+    if (dc !== 0) return dc;
+    if (!a.time && !b.time) return 0;
+    if (!a.time) return 1;
+    if (!b.time) return -1;
+    return a.time.localeCompare(b.time);
+  });
+}
+function InspectionJobCard({ data, insp, showDate, onOpen }) {
+  const cust = insp.customerId ? data.customers.find(c => c.id === insp.customerId) : null;
+  const name = cust ? (cust.company || cust.companyContact || "Unnamed") : (insp.siteName || "Site inspection");
+  const where = cust ? [cust.address1, cust.town, cust.postcode].filter(Boolean).join(", ") : (insp.address || "");
+  const n = (insp.vehicles || []).length;
+  const todayStr = todayISO();
+  const overdue = insp.date < todayStr && n === 0;
+  return (
+    <Card onClick={onOpen} style={{ borderLeft:"4px solid #2563EB" }}>
+      <div style={{ display:"flex", justifyContent:"space-between", alignItems:"flex-start", gap:8 }}>
+        <div style={{ flex:1, minWidth:0 }}>
+          {!showDate && insp.time && <div style={{ fontSize:13, fontWeight:700, color:"#F59E0B", marginBottom:2 }}>🕐 {insp.time}</div>}
+          <div style={{ fontWeight:700, fontSize:15, color:"#111827" }}>{name}</div>
+          {showDate && <div style={{ fontSize:13, color:"#6B7280" }}>{fmtDate(insp.date)}{insp.time ? ` · ${insp.time}` : ""}</div>}
+          <div style={{ fontSize:13, color:"#6B7280" }}>Site Inspection{n ? ` · ${n} vehicle${n === 1 ? "" : "s"} logged` : ""}</div>
+          {where && <div style={{ fontSize:12, color:"#9CA3AF", marginTop:2 }}>📍 {where}</div>}
+        </div>
+        <span style={{ fontSize:10, fontWeight:700, color:"#fff", background: overdue ? "#DC2626" : "#2563EB", padding:"3px 8px", borderRadius:6, whiteSpace:"nowrap" }}>{overdue ? "🔍 OVERDUE" : "🔍 INSPECTION"}</span>
+      </div>
+    </Card>
+  );
+}
+
 // ── Dashboard ─────────────────────────────────────────────────────────────────
 function Dashboard({ data, setView, notifStatus, requestNotifications }) {
   const todayStr = todayISO();
@@ -1089,6 +1137,9 @@ function Dashboard({ data, setView, notifStatus, requestNotifications }) {
     });
   // "Open" = work still to carry out (Booked). Money owed is shown separately as Outstanding.
   const openJobs = data.jobs.filter(j => j.status === "Booked");
+  const todayInsp = todaysInspections(data, todayStr);
+  const openInsp  = (data.inspections || []).filter(i => inspectionIsDue(data, i));
+  const todayItems = mixJobsAndInspections(todayJobs, todayInsp);
   const unpaidInvoices = data.invoices.filter(i => !i.paid);
   const unpaidTotal = unpaidInvoices.reduce((s,i) => s + (parseFloat(i.total)||0), 0);
   // Reminders due today or overdue — a reminder can be for a customer, a specific
@@ -1098,7 +1149,7 @@ function Dashboard({ data, setView, notifStatus, requestNotifications }) {
     .sort((a,b) => a.dueDate.localeCompare(b.dueDate));
   // Site inspections booked for today or in the future
   const upcomingInspections = (data.inspections || [])
-    .filter(i => i.date && i.date >= todayStr && !inspectionProgress(data, i).archived)
+    .filter(i => i.date && i.date > todayStr && !inspectionProgress(data, i).archived)
     .sort((a,b) => (a.date + (a.time || "99")).localeCompare(b.date + (b.time || "99")));
   // Trade customers with at least one invoice more than 30 days old, still unpaid
   const oneMonthAgo = (() => { const d = new Date(); d.setMonth(d.getMonth()-1); return d.toISOString().split("T")[0]; })();
@@ -1125,8 +1176,8 @@ function Dashboard({ data, setView, notifStatus, requestNotifications }) {
         <p style={{ margin:"4px 0 0", color:"#6B7280", fontSize:14 }}>{new Date().toLocaleDateString("en-GB",{weekday:"long",day:"numeric",month:"long"})}</p>
       </div>
       <div style={{ display:"flex", gap:10, marginBottom:20, flexWrap:"wrap" }}>
-        <StatCard label="Today's Jobs" value={todayJobs.length} color="#1E3A5F" onClick={() => setView({ screen:"jobs", filter:"Today" })} />
-        <StatCard label="Open Jobs" value={openJobs.length} color="#D97706" onClick={() => setView({ screen:"jobs", filter:"Open" })} />
+        <StatCard label="Today's Jobs" value={todayJobs.length + todayInsp.length} color="#1E3A5F" onClick={() => setView({ screen:"jobs", filter:"Today" })} />
+        <StatCard label="Open Jobs" value={openJobs.length + openInsp.length} color="#D97706" onClick={() => setView({ screen:"jobs", filter:"Open" })} />
         <StatCard label="Outstanding" value={`£${unpaidTotal.toFixed(0)}`} color="#059669" sub={`${unpaidInvoices.length} invoices`} onClick={() => setView({ screen:"invoices", filter:"Unpaid" })} />
       </div>
       {overdueTradeCustomers.length > 0 && (
@@ -1207,8 +1258,10 @@ function Dashboard({ data, setView, notifStatus, requestNotifications }) {
         </div>
       )}
       <h3 style={{ fontSize:14, fontWeight:700, color:"#374151", margin:"0 0 10px", textTransform:"uppercase", letterSpacing:"0.05em" }}>Today's Jobs</h3>
-      {todayJobs.length === 0 && <Card><p style={{ margin:0, color:"#9CA3AF", fontSize:14, textAlign:"center" }}>No jobs scheduled today</p></Card>}
-      {todayJobs.map(job => {
+      {todayItems.length === 0 && <Card><p style={{ margin:0, color:"#9CA3AF", fontSize:14, textAlign:"center" }}>No jobs scheduled today</p></Card>}
+      {todayItems.map(it => {
+        if (it.kind === "insp") return <InspectionJobCard key={it.id} data={data} insp={it.insp} onOpen={() => setView({ screen:"inspectionDetail", id: it.id })} />;
+        const job = it.job;
         const cust = data.customers.find(c => c.id === job.customerId);
         const veh  = data.vehicles.find(v => v.id === job.vehicleId);
         return (
@@ -3600,7 +3653,12 @@ function JobsList({ data, setView, initialFilter }) {
     if (!b.jobTime) return -1;
     return a.jobTime.localeCompare(b.jobTime);
   });
-
+  // Site inspections join the Today and Open lists, mixed in by date and time
+  const listInsps = filter === "Today" ? todaysInspections(data, todayISO())
+                  : filter === "Open"  ? (data.inspections || []).filter(i => inspectionIsDue(data, i))
+                  : [];
+  const soonestFirst = filter === "Open" || filter === "Today";
+  const jobItems = listInsps.length ? mixJobsAndInspections(filtered, listInsps, !soonestFirst) : filtered.map(j => ({ kind:"job", id:j.id, job:j }));
 
   return (
     <div>
@@ -3636,8 +3694,10 @@ function JobsList({ data, setView, initialFilter }) {
           );
         })}
       </div>
-      {filtered.length === 0 && <p style={{ color:"#9CA3AF", textAlign:"center", fontSize:14 }}>No jobs found</p>}
-      {filtered.map(job => {
+      {jobItems.length === 0 && <p style={{ color:"#9CA3AF", textAlign:"center", fontSize:14 }}>No jobs found</p>}
+      {jobItems.map(it => {
+        if (it.kind === "insp") return <InspectionJobCard key={it.id} data={data} insp={it.insp} showDate={filter !== "Today"} onOpen={() => setView({ screen:"inspectionDetail", id: it.id, from:{ screen:"jobs", filter } })} />;
+        const job = it.job;
         const cust = data.customers.find(c => c.id === job.customerId);
         const veh  = data.vehicles.find(v => v.id === job.vehicleId);
         const repCount = job.repairs?.length ? job.repairs.length : (job.damageType ? 1 : 0);
