@@ -81,7 +81,7 @@ const RETURN_VIEW_KEY = "wscrm_return_view";
 
 // Bump this every time a new version is shipped, so it's obvious from the app
 // itself (Home screen footer + Settings) whether a deploy actually landed.
-const BUILD_NUMBER = "B209 · 11 Dec 2026";
+const BUILD_NUMBER = "B210 · 11 Dec 2026";
 // Not VAT registered, so the "Apply 20% VAT" tickbox is hidden on invoices.
 // If you become VAT registered, change false to true and the tickbox comes back.
 const VAT_REGISTERED = false;
@@ -5483,7 +5483,7 @@ function JobDetail({ data, id, from, setView }) {
             )}
             <Btn size="sm" variant="ghost" onClick={() => setShowEditInvoice(true)} style={{ flex:1, justifyContent:"center" }}>Edit</Btn>
           </div>
-          <InvoiceEmailBadge status={getInvoiceEmailStatus(data)[invoice.id]} />
+          <InvoiceEmailBadge status={getInvoiceEmailStatus(data)[invoice.id]} data={data} invoice={invoice} returnView={{ screen:"jobDetail", id, from }} />
         </Card>
       )}
       <div style={{ display:"flex", gap:8, marginTop:8, flexWrap:"wrap" }}>
@@ -6018,7 +6018,7 @@ function getInvoiceEmailStatus(data) {
   const result = {};
   const sentAt = c => c.timestamp || Date.parse(c.createdAt) || 0;
   const comms = (data.communications || []).filter(c =>
-    c.type === "Email" && c.direction === "out" && /^Invoice (emailed|copies emailed)/.test(c.note || ""));
+    c.type === "Email" && c.direction === "out" && /^Invoice (emailed|copies emailed|marked as sent)/.test(c.note || ""));
   const used = new Set();
   const rows = data.invoices.map(inv => {
     const job = data.jobs.find(j => j.id === inv.jobId);
@@ -6030,7 +6030,8 @@ function getInvoiceEmailStatus(data) {
     const mine = comms.filter(c => c.customerId === customerId);
     const no = inv.sageInvoiceNo;
     // 1) Entries that name this invoice number — use the most recent send
-    let hits = no ? mine.filter(c => (c.note || "").endsWith(`· ${no}`) || parseCopiesNumbers(c.note).includes(no)) : [];
+    let hits = mine.filter(c => (c.note || "").endsWith(`· ref ${inv.id}`) ||
+      (no && ((c.note || "").endsWith(`· ${no}`) || parseCopiesNumbers(c.note).includes(no))));
     let hit = hits.sort((a, b) => sentAt(b) - sentAt(a))[0] || null;
     // 2) Older entries with no number — match by amount, sent on/after the invoice date
     if (!hit) {
@@ -6053,16 +6054,56 @@ function getInvoiceEmailStatus(data) {
       Date.parse(e.createdAt) >= t - 60000 && Date.parse(e.createdAt) <= t + 3 * 86400000 &&
       // …and only if this was the customer's latest invoice email before the bounce
       !mine.some(c => c.id !== hit.id && sentAt(c) > t && sentAt(c) <= Date.parse(e.createdAt) + 60000));
-    result[inv.id] = { sent: true, sentAt: t, problem: problem || null };
+    const manual = (hit.note || "").startsWith("Invoice marked as sent");
+    result[inv.id] = { sent: true, sentAt: t, problem: problem || null, manual, commId: hit.id };
   });
   return result;
 }
-function InvoiceEmailBadge({ status }) {
+// "Mark as sent" — for invoices handed over / posted / emailed outside the app, or
+// customers with no email address. Logs an entry on the customer (like a real send does)
+// so the invoice stops showing as "Not emailed". Undo removes that entry again.
+async function markInvoiceSent(data, inv, returnView) {
+  const job = data.jobs.find(j => j.id === inv.jobId);
+  if (!job?.customerId) { alert("This invoice isn't linked to a customer."); return; }
+  const tag = inv.sageInvoiceNo ? `· ${inv.sageInvoiceNo}` : `· ref ${inv.id}`;
+  const entry = { id: uid(), customerId: job.customerId, contactId: "", contactName: "", type: "Email", direction: "out",
+    note: `Invoice marked as sent (£${inv.total}) ${tag}`, timestamp: Date.now(), createdAt: todayISO() };
+  await saveAndReload({ ...data, communications: [...(data.communications || []), entry] }, returnView);
+}
+async function undoInvoiceSent(commId, returnView) {
+  if (!window.confirm("Undo 'marked as sent' for this invoice?")) return;
+  try { await deleteRecord("communications", commId); } catch (e) { alert("Undo failed: " + (e?.message || e)); return; }
+  addTombstone(commId);
+  removeSig(commId);
+  const d = loadData();
+  localStorage.setItem(DB_KEY, JSON.stringify({ ...d, communications: (d.communications || []).filter(c => c.id !== commId) }));
+  try { localStorage.setItem(RETURN_VIEW_KEY, JSON.stringify(returnView)); } catch {}
+  window.location.reload();
+}
+function InvoiceEmailBadge({ status, data, invoice, returnView }) {
   if (!status) return null;
-  const base = { display:"inline-block", fontSize:11, fontWeight:700, padding:"2px 7px", borderRadius:6, marginTop:4 };
-  if (!status.sent) return <span style={{ ...base, color:"#DC2626", background:"#FEF2F2" }}>✉️ Not emailed</span>;
-  if (status.problem) return <span style={{ ...base, color:"#DC2626", background:"#FEF2F2" }}>⚠️ {status.problem.eventType === "email.complained" ? "Marked as spam" : "Bounced"}</span>;
-  return <span style={{ ...base, color:"#059669", background:"#ECFDF5" }}>✓ Emailed {new Date(status.sentAt).toLocaleDateString("en-GB", { day:"numeric", month:"short" })}</span>;
+  const base = { display:"inline-block", fontSize:11, fontWeight:700, padding:"2px 7px", borderRadius:6 };
+  const linkBtn = { fontSize:12, fontWeight:700, padding:"5px 10px", borderRadius:6, cursor:"pointer", fontFamily:"inherit" };
+  const stop = fn => e => { e.stopPropagation(); fn(); };
+  let badge;
+  if (!status.sent) badge = <span style={{ ...base, color:"#DC2626", background:"#FEF2F2" }}>✉️ Not emailed</span>;
+  else if (status.problem) badge = <span style={{ ...base, color:"#DC2626", background:"#FEF2F2" }}>⚠️ {status.problem.eventType === "email.complained" ? "Marked as spam" : "Bounced"}</span>;
+  else if (status.manual) badge = <span style={{ ...base, color:"#374151", background:"#F3F4F6" }}>✓ Marked as sent {new Date(status.sentAt).toLocaleDateString("en-GB", { day:"numeric", month:"short" })}</span>;
+  else badge = <span style={{ ...base, color:"#059669", background:"#ECFDF5" }}>✓ Emailed {new Date(status.sentAt).toLocaleDateString("en-GB", { day:"numeric", month:"short" })}</span>;
+  const needs = !status.sent || !!status.problem;
+  return (
+    <div style={{ display:"flex", alignItems:"center", gap:8, marginTop:4, flexWrap:"wrap" }}>
+      {badge}
+      {needs && data && invoice && (
+        <button onClick={stop(() => markInvoiceSent(data, invoice, returnView))}
+          style={{ ...linkBtn, border:"1.5px solid #1E3A5F", background:"#fff", color:"#1E3A5F" }}>Mark as sent</button>
+      )}
+      {status.manual && !status.problem && (
+        <button onClick={stop(() => undoInvoiceSent(status.commId, returnView))}
+          style={{ ...linkBtn, border:"none", background:"transparent", color:"#6B7280", textDecoration:"underline", padding:"5px 2px" }}>Undo</button>
+      )}
+    </div>
+  );
 }
 
 function InvoicesList({ data, setView, initialFilter }) {
@@ -6223,7 +6264,7 @@ function InvoicesList({ data, setView, initialFilter }) {
               {inv.lineItems?.length > 1 && <div style={{ fontSize:12, color:"#1E3A5F", fontWeight:600, marginTop:1 }}>📋 Combined — {inv.lineItems.length} vehicles</div>}
               {inv.vehicle && <div style={{ fontSize:12, color:"#6B7280", marginTop:1 }}>🚗 {[inv.vehicle.make, inv.vehicle.model, inv.vehicle.reg].filter(Boolean).join(" · ")}</div>}
               {inv.sageInvoiceNo && <div style={{ fontSize:12, color:"#1E3A5F", fontWeight:600, marginTop:1 }}>Sage: {inv.sageInvoiceNo}</div>}
-              <InvoiceEmailBadge status={emailStatus[inv.id]} />
+              <InvoiceEmailBadge status={emailStatus[inv.id]} data={data} invoice={inv} returnView={{ screen:"invoices", filter }} />
             </div>
             <div style={{ textAlign:"right" }}>
               <div style={{ fontWeight:800, fontSize:16, color:inv.paid?"#059669":"#1E3A5F" }}>£{parseFloat(inv.total).toFixed(2)}</div>
