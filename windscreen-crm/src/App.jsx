@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { pullFromCloud, pushOne, deleteRecord, supabase, uploadPhoto, deletePhoto, signIn, signOut, getSession, onAuthChange } from "./supabase";
 
 const DB_KEY = "wscrm_data";
@@ -81,7 +81,7 @@ const RETURN_VIEW_KEY = "wscrm_return_view";
 
 // Bump this every time a new version is shipped, so it's obvious from the app
 // itself (Home screen footer + Settings) whether a deploy actually landed.
-const BUILD_NUMBER = "B208 · 9 Dec 2026";
+const BUILD_NUMBER = "B209 · 11 Dec 2026";
 // Not VAT registered, so the "Apply 20% VAT" tickbox is hidden on invoices.
 // If you become VAT registered, change false to true and the tickbox comes back.
 const VAT_REGISTERED = false;
@@ -5278,7 +5278,7 @@ function JobDetail({ data, id, from, setView }) {
       if (!res.ok) throw new Error(json.error || "Send failed");
       setEmailStatus("sent");
       silentSave(current => ({
-        communications: [...(current.communications || []), { id: uid(), customerId: customer.id, contactId: "", contactName: "", type: "Email", direction: "out", note: `Invoice emailed (£${invoice.total})`, timestamp: Date.now(), createdAt: todayISO() }],
+        communications: [...(current.communications || []), { id: uid(), customerId: customer.id, contactId: "", contactName: "", type: "Email", direction: "out", note: `Invoice emailed (£${invoice.total})${invoice.sageInvoiceNo ? ` · ${invoice.sageInvoiceNo}` : ""}`, timestamp: Date.now(), createdAt: todayISO() }],
       }));
     } catch (e) {
       setEmailStatus("error");
@@ -5483,6 +5483,7 @@ function JobDetail({ data, id, from, setView }) {
             )}
             <Btn size="sm" variant="ghost" onClick={() => setShowEditInvoice(true)} style={{ flex:1, justifyContent:"center" }}>Edit</Btn>
           </div>
+          <InvoiceEmailBadge status={getInvoiceEmailStatus(data)[invoice.id]} />
         </Card>
       )}
       <div style={{ display:"flex", gap:8, marginTop:8, flexWrap:"wrap" }}>
@@ -6002,6 +6003,68 @@ function printPaidList(rows, from, to, paidOn) {
   else { alert("Please allow pop-ups for this site, then try again."); }
 }
 
+// ── Invoice email status ──────────────────────────────────────────────────────
+// Works out, for every invoice, whether it's actually been emailed and whether Resend
+// later reported that email as bounced / marked as spam. Uses the "Invoice emailed"
+// entries the app already logs on each customer whenever an invoice goes out, plus the
+// delivery problems the Resend webhook records — so no database changes are needed.
+// Older entries didn't include the invoice number, so those are matched by customer +
+// amount + sent on/after the invoice date (each old entry only counts once).
+function parseCopiesNumbers(note) {
+  const m = /^Invoice copies emailed:\s*(.*?)\s*\(£/.exec(note || "");
+  return m ? m[1].split(",").map(s => s.trim()).filter(Boolean) : [];
+}
+function getInvoiceEmailStatus(data) {
+  const result = {};
+  const sentAt = c => c.timestamp || Date.parse(c.createdAt) || 0;
+  const comms = (data.communications || []).filter(c =>
+    c.type === "Email" && c.direction === "out" && /^Invoice (emailed|copies emailed)/.test(c.note || ""));
+  const used = new Set();
+  const rows = data.invoices.map(inv => {
+    const job = data.jobs.find(j => j.id === inv.jobId);
+    return { inv, customerId: job?.customerId || null, date: String(job?.date || inv.createdAt || "").slice(0, 10) };
+  }).sort((a, b) => a.date.localeCompare(b.date));
+
+  rows.forEach(({ inv, customerId, date }) => {
+    if (!customerId) { result[inv.id] = { sent: false }; return; }
+    const mine = comms.filter(c => c.customerId === customerId);
+    const no = inv.sageInvoiceNo;
+    // 1) Entries that name this invoice number — use the most recent send
+    let hits = no ? mine.filter(c => (c.note || "").endsWith(`· ${no}`) || parseCopiesNumbers(c.note).includes(no)) : [];
+    let hit = hits.sort((a, b) => sentAt(b) - sentAt(a))[0] || null;
+    // 2) Older entries with no number — match by amount, sent on/after the invoice date
+    if (!hit) {
+      const total = parseFloat(inv.total) || 0;
+      hit = mine.filter(c => {
+        if (used.has(c.id)) return false;
+        const m = /^Invoice emailed \(£([\d.]+)\)$/.exec(c.note || "");
+        if (!m || Math.abs(parseFloat(m[1]) - total) > 0.005) return false;
+        return String(c.createdAt || "").slice(0, 10) >= date;
+      }).sort((a, b) => sentAt(a) - sentAt(b))[0] || null;
+      if (hit) used.add(hit.id);
+    }
+    if (!hit) { result[inv.id] = { sent: false }; return; }
+    const t = sentAt(hit);
+    // A bounce / spam report for this customer's invoice email within 3 days of the send
+    const problem = (data.emailEvents || []).find(e =>
+      e.customerId === customerId &&
+      (e.docType === "invoice" || e.docType === "invoice_copies") &&
+      (e.eventType === "email.bounced" || e.eventType === "email.complained") &&
+      Date.parse(e.createdAt) >= t - 60000 && Date.parse(e.createdAt) <= t + 3 * 86400000 &&
+      // …and only if this was the customer's latest invoice email before the bounce
+      !mine.some(c => c.id !== hit.id && sentAt(c) > t && sentAt(c) <= Date.parse(e.createdAt) + 60000));
+    result[inv.id] = { sent: true, sentAt: t, problem: problem || null };
+  });
+  return result;
+}
+function InvoiceEmailBadge({ status }) {
+  if (!status) return null;
+  const base = { display:"inline-block", fontSize:11, fontWeight:700, padding:"2px 7px", borderRadius:6, marginTop:4 };
+  if (!status.sent) return <span style={{ ...base, color:"#DC2626", background:"#FEF2F2" }}>✉️ Not emailed</span>;
+  if (status.problem) return <span style={{ ...base, color:"#DC2626", background:"#FEF2F2" }}>⚠️ {status.problem.eventType === "email.complained" ? "Marked as spam" : "Bounced"}</span>;
+  return <span style={{ ...base, color:"#059669", background:"#ECFDF5" }}>✓ Emailed {new Date(status.sentAt).toLocaleDateString("en-GB", { day:"numeric", month:"short" })}</span>;
+}
+
 function InvoicesList({ data, setView, initialFilter }) {
   const [filter, setFilter] = useState(initialFilter || "Unpaid");
   const [search, setSearch] = useState("");
@@ -6011,6 +6074,14 @@ function InvoicesList({ data, setView, initialFilter }) {
   const paidOn = inv => String(inv.paidDate || inv.job?.date || inv.createdAt || "").slice(0, 10);
   const oneMonthAgo = (() => { const d = new Date(); d.setMonth(d.getMonth()-1); return d.toISOString().split("T")[0]; })();
   const invOverdue = (inv, jobDate) => !inv.paid && ((jobDate || inv.createdAt || "") < oneMonthAgo) && (jobDate || inv.createdAt);
+  const emailStatus = useMemo(() => getInvoiceEmailStatus(data), [data]);
+  const needsEmail = s => !s || !s.sent || !!s.problem;
+  // Invoices from the last 30 days that never went out, or bounced
+  const thirtyDaysAgo = (() => { const d = new Date(); d.setDate(d.getDate()-30); return d.toISOString().split("T")[0]; })();
+  const notSentRecent = data.invoices.filter(inv => {
+    const job = data.jobs.find(j => j.id === inv.jobId);
+    return String(job?.date || inv.createdAt || "").slice(0, 10) >= thirtyDaysAgo && needsEmail(emailStatus[inv.id]);
+  });
   const anyOverdue = data.invoices.some(inv => {
     const job = data.jobs.find(j => j.id === inv.jobId);
     return invOverdue(inv, job?.date);
@@ -6023,6 +6094,7 @@ function InvoicesList({ data, setView, initialFilter }) {
   }).filter(inv => {
     if (search.trim()) return (inv.sageInvoiceNo||"").toLowerCase().includes(search.trim().toLowerCase());
     if (filter==="Unpaid") return !inv.paid;
+    if (filter==="NotSent") return notSentRecent.some(n => n.id === inv.id);
     if (filter==="Paid")   return  inv.paid && (!paidFrom || paidOn(inv) >= paidFrom) && (!paidTo || paidOn(inv) <= paidTo);
     return true;
   }).sort((a,b) => {
@@ -6046,6 +6118,17 @@ function InvoicesList({ data, setView, initialFilter }) {
       {anyOverdue && (
         <div style={{ background:"#DC2626", color:"#fff", borderRadius:10, padding:"10px 14px", marginBottom:12, fontSize:14, fontWeight:700 }}>
           ⚠️ You have unpaid invoices over 1 month overdue
+        </div>
+      )}
+      {notSentRecent.length > 0 && filter !== "NotSent" && (
+        <div onClick={() => { setSearch(""); setFilter("NotSent"); }}
+          style={{ background:"#FEF2F2", color:"#DC2626", border:"1.5px solid #FCA5A5", borderRadius:10, padding:"10px 14px", marginBottom:12, fontSize:14, fontWeight:700, cursor:"pointer" }}>
+          ✉️ {notSentRecent.length} invoice{notSentRecent.length===1?"":"s"} from the last 30 days not emailed (or bounced) — tap to see
+        </div>
+      )}
+      {filter === "NotSent" && (
+        <div style={{ background:"#FEF2F2", borderRadius:10, padding:"10px 14px", marginBottom:12, fontSize:13, color:"#7F1D1D" }}>
+          <b>Not emailed or bounced — last 30 days.</b> Tap one to open the job and email it. Tap a tab below to go back.
         </div>
       )}
       <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search by Sage invoice number…"
@@ -6140,6 +6223,7 @@ function InvoicesList({ data, setView, initialFilter }) {
               {inv.lineItems?.length > 1 && <div style={{ fontSize:12, color:"#1E3A5F", fontWeight:600, marginTop:1 }}>📋 Combined — {inv.lineItems.length} vehicles</div>}
               {inv.vehicle && <div style={{ fontSize:12, color:"#6B7280", marginTop:1 }}>🚗 {[inv.vehicle.make, inv.vehicle.model, inv.vehicle.reg].filter(Boolean).join(" · ")}</div>}
               {inv.sageInvoiceNo && <div style={{ fontSize:12, color:"#1E3A5F", fontWeight:600, marginTop:1 }}>Sage: {inv.sageInvoiceNo}</div>}
+              <InvoiceEmailBadge status={emailStatus[inv.id]} />
             </div>
             <div style={{ textAlign:"right" }}>
               <div style={{ fontWeight:800, fontSize:16, color:inv.paid?"#059669":"#1E3A5F" }}>£{parseFloat(inv.total).toFixed(2)}</div>
