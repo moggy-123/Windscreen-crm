@@ -81,7 +81,7 @@ const RETURN_VIEW_KEY = "wscrm_return_view";
 
 // Bump this every time a new version is shipped, so it's obvious from the app
 // itself (Home screen footer + Settings) whether a deploy actually landed.
-const BUILD_NUMBER = "B211 · 14 Dec 2026";
+const BUILD_NUMBER = "B212 · 14 Dec 2026";
 // Not VAT registered, so the "Apply 20% VAT" tickbox is hidden on invoices.
 // If you become VAT registered, change false to true and the tickbox comes back.
 const VAT_REGISTERED = false;
@@ -6658,6 +6658,7 @@ function ResponsiveStyles({ device }) {
     html, body { overscroll-behavior: none; }
     html { background: linear-gradient(#1E3A5F 50%, #F8FAFC 50%); }
     body { background: #F8FAFC; min-height: 100%; }
+    html, body, #root { height: 100%; overflow: hidden; }
   `;
   return <style>{shared + (css[device] || "")}</style>;
 }
@@ -9350,30 +9351,44 @@ function AuthenticatedApp() {
     return () => clearTimeout(t);
   }, []);
 
-  // iPhone fix: after the keyboard closes, iOS sometimes leaves the screen "shrunk" and the
-  // bottom menu bar floats halfway up the page. Nudge the page so iOS re-measures the screen.
+  // iPhone fix (B212): the app is now a fixed-size frame — header at the top, menu bar at the
+  // bottom, and only the middle scrolls. The frame height is worked out here because iOS
+  // sometimes reports the wrong screen height (after the keyboard, Maps, camera etc.),
+  // which is what made the menu bar float halfway up the page.
+  const [appH, setAppH] = useState(() => calcAppHeight());
+  const contentRef = useRef(null);
   useEffect(() => {
     let t;
-    const nudge = () => {
+    const update = () => {
       clearTimeout(t);
       t = setTimeout(() => {
+        setAppH(calcAppHeight());
         const a = document.activeElement;
-        if (a && ["INPUT","TEXTAREA","SELECT"].includes(a.tagName)) return; // keyboard still open
-        window.scrollTo(window.scrollX, window.scrollY + 1);
-        window.scrollTo(window.scrollX, window.scrollY - 1);
-      }, 120);
+        const typing = a && ["INPUT","TEXTAREA","SELECT"].includes(a.tagName);
+        if (!typing && (window.scrollY || window.scrollX)) window.scrollTo(0, 0);
+      }, 150);
     };
-    document.addEventListener("focusout", nudge);
+    window.addEventListener("resize", update);
+    window.addEventListener("orientationchange", update);
+    window.addEventListener("pageshow", update);
+    document.addEventListener("focusout", update);
+    document.addEventListener("visibilitychange", update);
     const vv = window.visualViewport;
-    if (vv) vv.addEventListener("resize", nudge);
-    document.addEventListener("visibilitychange", nudge);
+    if (vv) vv.addEventListener("resize", update);
     return () => {
       clearTimeout(t);
-      document.removeEventListener("focusout", nudge);
-      if (vv) vv.removeEventListener("resize", nudge);
-      document.removeEventListener("visibilitychange", nudge);
+      window.removeEventListener("resize", update);
+      window.removeEventListener("orientationchange", update);
+      window.removeEventListener("pageshow", update);
+      document.removeEventListener("focusout", update);
+      document.removeEventListener("visibilitychange", update);
+      if (vv) vv.removeEventListener("resize", update);
     };
   }, []);
+  // Start each new screen at the top
+  useEffect(() => {
+    if (contentRef.current) contentRef.current.scrollTop = 0;
+  }, [view.screen, view.id]);
 
   async function requestNotifications() {
     if (!("Notification" in window)) return;
@@ -9394,10 +9409,10 @@ function AuthenticatedApp() {
   ];
 
   return (
-    <div className="crm-shell" style={{ fontFamily:"'Inter',system-ui,sans-serif", background:"#F8FAFC", minHeight:"100vh", margin:"0 auto" }}>
+    <div className="crm-shell" style={{ fontFamily:"'Inter',system-ui,sans-serif", background:"#F8FAFC", height:appH, display:"flex", flexDirection:"column", overflow:"hidden", margin:"0 auto" }}>
       <ResponsiveStyles device={device} />
       {/* Header */}
-      <div style={{ background:"#1E3A5F", padding: device==="phone" ? "14px 18px" : "12px 18px", position:"sticky", top:0, zIndex:50, display:"flex", alignItems:"center", justifyContent:"space-between" }}>
+      <div style={{ background:"#1E3A5F", padding: device==="phone" ? "14px 18px" : "12px 18px", flexShrink:0, zIndex:50, display:"flex", alignItems:"center", justifyContent:"space-between" }}>
         <div style={{ display:"flex", alignItems:"center", gap:12 }}>
           {!["dashboard","customers","jobs","invoices","calendar"].includes(view.screen) && (
             <button onClick={() => setView({ screen:tab })} style={{ background:"rgba(255,255,255,.15)", border:"none", borderRadius:8, padding:"8px 12px", color:"#fff", cursor:"pointer", fontSize:22 }}>‹</button>
@@ -9417,8 +9432,8 @@ function AuthenticatedApp() {
         </div>
       </div>
 
-      {/* Content */}
-      <div style={{ padding:"16px 16px 110px" }}>
+      {/* Content — the only part that scrolls */}
+      <div ref={contentRef} style={{ flex:1, minHeight:0, overflowY:"auto", WebkitOverflowScrolling:"touch", overscrollBehavior:"contain", padding:"16px 16px 24px" }}>
         <CalendarPrompt data={data} />
         <SageAutoSync data={data} />
         <PlateLaterReader />
@@ -9457,7 +9472,7 @@ function AuthenticatedApp() {
 
       <UpdateNotice />
       {/* Bottom Nav */}
-      <div className="crm-shell" style={{ position:"fixed", bottom:0, left:0, right:0, margin:"0 auto", width:"100%", background:"#fff", borderTop:"1px solid #E5E7EB", display:"flex", zIndex:50 }}>
+      <div style={{ flexShrink:0, width:"100%", background:"#fff", borderTop:"1px solid #E5E7EB", display:"flex", zIndex:50 }}>
         {tabs.map(t => {
           const active = tab===t.id;
           return (
@@ -9472,6 +9487,20 @@ function AuthenticatedApp() {
       </div>
     </div>
   );
+}
+
+// Height of the app frame. On the iPhone home-screen app, use the real screen height
+// (iOS's own window height can be wrong after the keyboard or another app was open).
+function calcAppHeight() {
+  const standalone = window.navigator.standalone === true ||
+    (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches);
+  const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent);
+  if (standalone && isIOS && window.screen) {
+    const portrait = window.matchMedia ? window.matchMedia("(orientation: portrait)").matches : window.innerHeight > window.innerWidth;
+    const sw = window.screen.width, sh = window.screen.height;
+    return portrait ? Math.max(sw, sh) : Math.min(sw, sh);
+  }
+  return window.innerHeight || document.documentElement.clientHeight;
 }
 
 // ── Login ────────────────────────────────────────────────────────────────────
