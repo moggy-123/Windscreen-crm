@@ -81,7 +81,7 @@ const RETURN_VIEW_KEY = "wscrm_return_view";
 
 // Bump this every time a new version is shipped, so it's obvious from the app
 // itself (Home screen footer + Settings) whether a deploy actually landed.
-const BUILD_NUMBER = "B210 · 11 Dec 2026";
+const BUILD_NUMBER = "B211 · 14 Dec 2026";
 // Not VAT registered, so the "Apply 20% VAT" tickbox is hidden on invoices.
 // If you become VAT registered, change false to true and the tickbox comes back.
 const VAT_REGISTERED = false;
@@ -9350,6 +9350,31 @@ function AuthenticatedApp() {
     return () => clearTimeout(t);
   }, []);
 
+  // iPhone fix: after the keyboard closes, iOS sometimes leaves the screen "shrunk" and the
+  // bottom menu bar floats halfway up the page. Nudge the page so iOS re-measures the screen.
+  useEffect(() => {
+    let t;
+    const nudge = () => {
+      clearTimeout(t);
+      t = setTimeout(() => {
+        const a = document.activeElement;
+        if (a && ["INPUT","TEXTAREA","SELECT"].includes(a.tagName)) return; // keyboard still open
+        window.scrollTo(window.scrollX, window.scrollY + 1);
+        window.scrollTo(window.scrollX, window.scrollY - 1);
+      }, 120);
+    };
+    document.addEventListener("focusout", nudge);
+    const vv = window.visualViewport;
+    if (vv) vv.addEventListener("resize", nudge);
+    document.addEventListener("visibilitychange", nudge);
+    return () => {
+      clearTimeout(t);
+      document.removeEventListener("focusout", nudge);
+      if (vv) vv.removeEventListener("resize", nudge);
+      document.removeEventListener("visibilitychange", nudge);
+    };
+  }, []);
+
   async function requestNotifications() {
     if (!("Notification" in window)) return;
     const result = await Notification.requestPermission();
@@ -9432,7 +9457,7 @@ function AuthenticatedApp() {
 
       <UpdateNotice />
       {/* Bottom Nav */}
-      <div className="crm-shell" style={{ position:"fixed", bottom:0, left:"50%", transform:"translateX(-50%)", width:"100%", background:"#fff", borderTop:"1px solid #E5E7EB", display:"flex", zIndex:50 }}>
+      <div className="crm-shell" style={{ position:"fixed", bottom:0, left:0, right:0, margin:"0 auto", width:"100%", background:"#fff", borderTop:"1px solid #E5E7EB", display:"flex", zIndex:50 }}>
         {tabs.map(t => {
           const active = tab===t.id;
           return (
