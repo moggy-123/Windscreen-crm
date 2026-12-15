@@ -132,7 +132,7 @@ export default async function handler(req, res) {
   }
 
   try {
-    const { to, customerId, customerName, invoiceDate, lineItems, details, labour, parts, vat, total, sageInvoiceNo, custType, paid, paidDate, previewOnly, includeJobCard, jobCards, jobCard, message } = req.body || {};
+    const { to, customerId, customerName, customerAddress, invoiceDate, lineItems, details, labour, parts, vat, total, sageInvoiceNo, custType, paid, paidDate, previewOnly, includeJobCard, jobCards, jobCard, message } = req.body || {};
     // Accept either the new `jobCards` array (one entry per job covered by the invoice,
     // so combined Trade invoices get every vehicle's sheet attached) or the older
     // singular `jobCard` for backwards compatibility with any in-flight requests.
@@ -156,6 +156,13 @@ export default async function handler(req, res) {
     page.drawText("Invoice", { x: LEFT, y, size: 15, font: bold, color: NAVY });
     y -= 18;
     if (customerName) { page.drawText(customerName, { x: LEFT, y, size: 11, font, color: BLACK }); y -= 14; }
+    // Billing address — only sent when the invoice is made out to a different company
+    const addressLines = String(customerAddress || "").split(/\r?\n/).map(l => l.replace(/\s+/g, " ").trim()).filter(Boolean).slice(0, 8);
+    for (const line of addressLines) {
+      page.drawText(line.slice(0, 90), { x: LEFT, y, size: 10, font, color: BLACK });
+      y -= 13;
+    }
+    if (addressLines.length) y -= 4;
     const dateStr = invoiceDate || new Date().toLocaleDateString("en-GB");
     page.drawText(`Invoice date: ${dateStr}`, { x: LEFT, y, size: 9, font, color: GREY });
     y -= 12;
