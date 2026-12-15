@@ -81,7 +81,7 @@ const RETURN_VIEW_KEY = "wscrm_return_view";
 
 // Bump this every time a new version is shipped, so it's obvious from the app
 // itself (Home screen footer + Settings) whether a deploy actually landed.
-const BUILD_NUMBER = "B211 · 14 Dec 2026";
+const BUILD_NUMBER = "B212 · 15 Dec 2026";
 // Not VAT registered, so the "Apply 20% VAT" tickbox is hidden on invoices.
 // If you become VAT registered, change false to true and the tickbox comes back.
 const VAT_REGISTERED = false;
@@ -1613,6 +1613,63 @@ async function previewTermsPdf() {
 function getRecipientEmail(customer, field) {
   const tagged = (customer.contacts || []).find(ct => ct[field] && ct.email);
   return tagged ? tagged.email : (customer.email || "");
+}
+
+// An invoice can be made out to a different company from the customer the work was for
+// (invoice.billTo = { company, email, address }). These work out who it's addressed to.
+function invoiceBillName(customer, invoice) {
+  return invoice?.billTo?.company || customer?.company || customer?.companyContact || "";
+}
+function invoiceBillEmail(customer, invoice) {
+  return invoice?.billTo ? (invoice.billTo.email || "") : (customer ? getRecipientEmail(customer, "receivesInvoices") : "");
+}
+// Companies used this way before, so they can be picked again without retyping.
+// Most recently used first, one entry per company name.
+function previousBillTos(data) {
+  const seen = new Set();
+  return (data.invoices || []).filter(i => i.billTo?.company)
+    .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
+    .map(i => i.billTo)
+    .filter(b => { const k = b.company.trim().toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; });
+}
+
+function BillToModal({ data, customer, invoice, onSave, onClose }) {
+  const [company, setCompany] = useState(invoice.billTo?.company || "");
+  const [email, setEmail] = useState(invoice.billTo?.email || "");
+  const [address, setAddress] = useState(invoice.billTo?.address || "");
+  const previous = previousBillTos(data);
+  const customerName = customer?.company || customer?.companyContact || "the customer";
+  function save() {
+    const b = { company: company.trim(), email: email.trim(), address: address.trim() };
+    if (!b.company) { alert("Enter the company name."); return; }
+    if (!/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(b.email)) { alert("Enter one valid email address for the invoice to go to."); return; }
+    onSave(b);
+  }
+  return (
+    <Modal title="Invoice a Different Company" onClose={onClose}>
+      <p style={{ fontSize:13, color:"#6B7280", margin:"0 0 14px" }}>This invoice will be made out to, and emailed to, the company below instead of <b>{customerName}</b>. The job stays under {customerName}.</p>
+      {previous.length > 0 && (
+        <Field label="Used before — tap to fill in">
+          <div style={{ display:"flex", flexWrap:"wrap", gap:6 }}>
+            {previous.slice(0, 8).map(b => (
+              <button key={b.company} onClick={() => { setCompany(b.company); setEmail(b.email || ""); setAddress(b.address || ""); }}
+                style={{ background:"#EFF6FF", color:"#1D4ED8", border:"1px solid #BFDBFE", borderRadius:8, padding:"8px 12px", fontSize:13, fontWeight:600, cursor:"pointer", fontFamily:"inherit" }}>{b.company}</button>
+            ))}
+          </div>
+        </Field>
+      )}
+      <Field label="Company name" required><Input value={company} onChange={setCompany} placeholder="e.g. ABC Fleet Ltd" /></Field>
+      <Field label="Email" required><Input type="email" value={email} onChange={setEmail} placeholder="accounts@company.co.uk" /></Field>
+      <Field label="Address">
+        <textarea value={address} onChange={e => setAddress(e.target.value)} rows={5} placeholder={"Street\nTown\nCounty\nPostcode"}
+          style={{ ...inputStyle, resize:"vertical" }} />
+      </Field>
+      <Btn onClick={save} style={{ width:"100%", justifyContent:"center" }}>Save</Btn>
+      {invoice.billTo && (
+        <Btn variant="ghost" onClick={() => onSave(null)} style={{ width:"100%", justifyContent:"center", marginTop:8 }}>Go back to invoicing {customerName}</Btn>
+      )}
+    </Modal>
+  );
 }
 
 function getUnpaidInvoices(data, customerId) {
@@ -4506,7 +4563,8 @@ function invoicePdfPayload(data, customer, invoice) {
   const job = data.jobs.find(j => j.id === invoice.jobId);
   return {
     customerId: customer.id,
-    customerName: customer.company || customer.companyContact || "",
+    customerName: invoiceBillName(customer, invoice),
+    customerAddress: invoice.billTo?.address || "",
     invoiceDate: fmtDate(invoice.createdAt || job?.date),
     lineItems: invoice.lineItems || null,
     details: invoice.details || "", labour: invoice.labour || "", parts: invoice.parts || "",
@@ -4568,7 +4626,7 @@ function InvoiceCopiesModal({ customer, data, onClose }) {
             <input type="checkbox" checked={!!selected[inv.id]} onChange={() => setSelected(s => ({ ...s, [inv.id]: !s[inv.id] }))} style={{ width:18, height:18 }} />
             <div style={{ flex:1 }}>
               <div style={{ fontWeight:700, fontSize:14, color:"#111827" }}>{inv.sageInvoiceNo}</div>
-              <div style={{ fontSize:12, color:"#9CA3AF" }}>{fmtDate(inv.date)}{inv.paid ? " · Paid" : ""}</div>
+              <div style={{ fontSize:12, color:"#9CA3AF" }}>{fmtDate(inv.date)}{inv.paid ? " · Paid" : ""}{inv.billTo?.company ? ` · made out to ${inv.billTo.company}` : ""}</div>
             </div>
             <div style={{ fontWeight:700, fontSize:14 }}>£{(parseFloat(inv.total) || 0).toFixed(2)}</div>
           </label>
@@ -5131,6 +5189,7 @@ function JobDetail({ data, id, from, setView }) {
   const [showEditInvoice, setShowEditInvoice] = useState(false);
   const [emailStatus, setEmailStatus] = useState(null); // null | "previewing" | "previewed" | "sending" | "sent" | "error"
   const [showComposeInvoice, setShowComposeInvoice] = useState(false);
+  const [showBillTo, setShowBillTo] = useState(false);
   const [includeJobCard, setIncludeJobCard] = useState(false);
   const [showReminder, setShowReminder] = useState(false);
   const [payDate, setPayDate] = useState(todayISO());
@@ -5204,9 +5263,10 @@ function JobDetail({ data, id, from, setView }) {
     const coveredJobIds = jobIdsForInvoice(invoice);
     const coveredJobs = (coveredJobIds.length ? coveredJobIds.map(jid => data.jobs.find(j => j.id === jid)).filter(Boolean) : [job]);
     return {
-      to: getRecipientEmail(customer, "receivesInvoices"),
+      to: invoiceBillEmail(customer, invoice),
       customerId: customer.id,
-      customerName: customer.company || customer.companyContact || "",
+      customerName: invoiceBillName(customer, invoice),
+      customerAddress: invoice.billTo?.address || "",
       invoiceDate: fmtDate(invoice.createdAt || job.date),
       lineItems: invoice.lineItems || null,
       details: invoice.details || "",
@@ -5266,7 +5326,7 @@ function JobDetail({ data, id, from, setView }) {
   }
 
   async function emailInvoiceNow(message) {
-    if (!invoice || !customer || !getRecipientEmail(customer, "receivesInvoices")) return;
+    if (!invoice || !customer || !invoiceBillEmail(customer, invoice)) return;
     setEmailStatus("sending");
     try {
       const res = await fetch("/api/send-invoice", {
@@ -5278,7 +5338,7 @@ function JobDetail({ data, id, from, setView }) {
       if (!res.ok) throw new Error(json.error || "Send failed");
       setEmailStatus("sent");
       silentSave(current => ({
-        communications: [...(current.communications || []), { id: uid(), customerId: customer.id, contactId: "", contactName: "", type: "Email", direction: "out", note: `Invoice emailed (£${invoice.total})${invoice.sageInvoiceNo ? ` · ${invoice.sageInvoiceNo}` : ""}`, timestamp: Date.now(), createdAt: todayISO() }],
+        communications: [...(current.communications || []), { id: uid(), customerId: customer.id, contactId: "", contactName: "", type: "Email", direction: "out", note: `Invoice emailed${invoice.billTo?.company ? ` to ${invoice.billTo.company}` : ""} (£${invoice.total})${invoice.sageInvoiceNo ? ` · ${invoice.sageInvoiceNo}` : ""}`, timestamp: Date.now(), createdAt: todayISO() }],
       }));
     } catch (e) {
       setEmailStatus("error");
@@ -5471,12 +5531,25 @@ function JobDetail({ data, id, from, setView }) {
             }} style={{ width:"100%", justifyContent:"center", marginBottom:10 }}>Unmark Paid</Btn>
           )}
 
+          {/* Who the invoice is made out to — the customer, or a different company */}
+          {customer && (
+            <div style={{ display:"flex", alignItems:"center", gap:10, background:"#fff", border:"1px solid #BBF7D0", borderRadius:8, padding:"10px 12px", marginBottom:10 }}>
+              <div style={{ flex:1, minWidth:0, overflowWrap:"anywhere" }}>
+                <div style={{ fontSize:11, fontWeight:700, color:"#6B7280", textTransform:"uppercase" }}>Invoice to</div>
+                <div style={{ fontSize:14, fontWeight:700, color:"#111827" }}>{invoiceBillName(customer, invoice) || "Customer"}</div>
+                <div style={{ fontSize:12, color:"#6B7280" }}>{invoiceBillEmail(customer, invoice) || "No email address"}</div>
+                {invoice.billTo?.address && <div style={{ fontSize:12, color:"#6B7280", whiteSpace:"pre-line" }}>{invoice.billTo.address}</div>}
+              </div>
+              <Btn size="sm" variant="ghost" onClick={() => setShowBillTo(true)} style={{ flexShrink:0 }}>{invoice.billTo ? "Change" : "Different company"}</Btn>
+            </div>
+          )}
+
           {/* Secondary actions: three equal buttons in a row */}
           <div style={{ display:"flex", gap:8 }}>
             <Btn size="sm" variant="ghost" onClick={previewInvoice} disabled={emailStatus==="previewing"} style={{ flex:1, justifyContent:"center" }}>
               {emailStatus==="previewing" ? "…" : "👁️ Preview"}
             </Btn>
-            {customer && getRecipientEmail(customer, "receivesInvoices") && (
+            {customer && invoiceBillEmail(customer, invoice) && (
               <Btn size="sm" onClick={() => setShowComposeInvoice(true)} disabled={emailStatus==="sending" || !invoice.sageInvoiceNo} style={{ flex:1, justifyContent:"center" }}>
                 {emailStatus==="sending" ? "…" : emailStatus==="sent" ? "✓ Sent" : "✉️ Email"}
               </Btn>
@@ -5517,10 +5590,18 @@ function JobDetail({ data, id, from, setView }) {
       {showEdit    && <JobForm     data={data} editJob={job} onClose={() => setShowEdit(false)}    />}
       {showInvoice && <InvoiceForm data={data} jobId={id}   returnView={from} onClose={() => setShowInvoice(false)} />}
       {showEditInvoice && invoice && <InvoiceForm data={data} jobId={id} editInvoice={invoice} returnView={from} onClose={() => setShowEditInvoice(false)} />}
+      {showBillTo && invoice && (
+        <BillToModal data={data} customer={customer} invoice={invoice} onClose={() => setShowBillTo(false)}
+          onSave={async (billTo) => {
+            setShowBillTo(false);
+            const invoices = data.invoices.map(i => i.id === invoice.id ? { ...i, billTo } : i);
+            await saveAndReload({ ...data, invoices }, { screen:"jobDetail", id, from });
+          }} />
+      )}
       {showComposeInvoice && invoice && customer && (
         <ComposeEmailModal
-          to={getRecipientEmail(customer, "receivesInvoices")}
-          subject={`Invoice — ${customer.company || customer.companyContact || "Windscreen Repairs Bristol"}`}
+          to={invoiceBillEmail(customer, invoice)}
+          subject={`Invoice — ${invoiceBillName(customer, invoice) || "Windscreen Repairs Bristol"}`}
           defaultBody={`Please find your invoice${includeJobCard ? " and job card" : ""} attached, totalling £${parseFloat(invoice.total).toFixed(2)}.\n\nWindscreen Repairs (Bristol)\n07946 222246`}
           sending={emailStatus==="sending"}
           includeJobCard={includeJobCard}
@@ -6261,6 +6342,7 @@ function InvoicesList({ data, setView, initialFilter }) {
             <div>
               <div style={{ fontWeight:700, fontSize:15 }}>{inv.customer?.company||"Unknown"}</div>
               <div style={{ fontSize:12, color:"#9CA3AF" }}>{fmtDate(inv.job?.date || inv.createdAt)}{inv.job?.jobType ? " · " + inv.job.jobType : ""}</div>
+              {inv.billTo?.company && <div style={{ fontSize:12, color:"#1D4ED8", fontWeight:600, marginTop:1 }}>🏢 Invoice to: {inv.billTo.company}</div>}
               {inv.lineItems?.length > 1 && <div style={{ fontSize:12, color:"#1E3A5F", fontWeight:600, marginTop:1 }}>📋 Combined — {inv.lineItems.length} vehicles</div>}
               {inv.vehicle && <div style={{ fontSize:12, color:"#6B7280", marginTop:1 }}>🚗 {[inv.vehicle.make, inv.vehicle.model, inv.vehicle.reg].filter(Boolean).join(" · ")}</div>}
               {inv.sageInvoiceNo && <div style={{ fontSize:12, color:"#1E3A5F", fontWeight:600, marginTop:1 }}>Sage: {inv.sageInvoiceNo}</div>}
