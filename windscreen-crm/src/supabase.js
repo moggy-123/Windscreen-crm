@@ -108,6 +108,9 @@ const invoiceToDb = i => ({
   // Only sent when set, so a stale copy on another device can never wipe the Sage link
   ...(i.sageInvoiceId ? { sage_invoice_id: i.sageInvoiceId } : {}),
   ...(i.sagePaymentId ? { sage_payment_id: i.sagePaymentId } : {}),
+  // "Invoice a different company" details ({ company, email, address }). Only sent once it's
+  // been set or cleared on this device, so a stale copy can never wipe it.
+  ...(i.billTo !== undefined ? { bill_to: i.billTo || null } : {}),
   updated_at: i.updatedAt || Date.now(),
   created_at: i.createdAt || new Date().toISOString(),
 });
@@ -117,6 +120,7 @@ const invoiceFromDb = r => ({
   lineItems: r.line_items || [],
   sageInvoiceId: r.sage_invoice_id || "",
   sagePaymentId: r.sage_payment_id || "",
+  ...(r.bill_to ? { billTo: r.bill_to } : {}),
   updatedAt: r.updated_at, createdAt: r.created_at,
 });
 
@@ -425,3 +429,4 @@ export async function deletePhoto(path) {
   if (!path) return;
   await supabase.storage.from(PHOTO_BUCKET).remove([path]);
 }
+
