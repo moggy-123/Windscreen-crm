@@ -81,7 +81,7 @@ const RETURN_VIEW_KEY = "wscrm_return_view";
 
 // Bump this every time a new version is shipped, so it's obvious from the app
 // itself (Home screen footer + Settings) whether a deploy actually landed.
-const BUILD_NUMBER = "B212 · 15 Dec 2026";
+const BUILD_NUMBER = "B213 · 17 Dec 2026";
 // Not VAT registered, so the "Apply 20% VAT" tickbox is hidden on invoices.
 // If you become VAT registered, change false to true and the tickbox comes back.
 const VAT_REGISTERED = false;
@@ -6737,9 +6737,12 @@ function ResponsiveStyles({ device }) {
   // gap above the header. If an older iPhone still bounces, the gap is navy at the top
   // (matching the header) and light at the bottom, so it doesn't show.
   const shared = `
-    html, body { overscroll-behavior: none; }
-    html { background: linear-gradient(#1E3A5F 50%, #F8FAFC 50%); }
-    body { background: #F8FAFC; min-height: 100%; }
+    html, body { overscroll-behavior: none; height: 100%; overflow: hidden; }
+    html { background: linear-gradient(#1E3A5F 50%, #F8FAFC 50%) 0 50% / 100% 200%; }
+    body { background: #F8FAFC; }
+    #root { height: 100%; }
+    .crm-frame { height: 100%; display: flex; flex-direction: column; background: #F8FAFC; }
+    .crm-scroll { flex: 1 1 0; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
   `;
   return <style>{shared + (css[device] || "")}</style>;
 }
@@ -9432,28 +9435,32 @@ function AuthenticatedApp() {
     return () => clearTimeout(t);
   }, []);
 
-  // iPhone fix: after the keyboard closes, iOS sometimes leaves the screen "shrunk" and the
-  // bottom menu bar floats halfway up the page. Nudge the page so iOS re-measures the screen.
+  // iPhone fix: the header and bottom menu are fixed parts of the layout and only the middle
+  // scrolls, so iOS can't leave the menu floating halfway up the page. iOS still slides the
+  // whole app up while the keyboard is open — this puts it back once the keyboard closes.
   useEffect(() => {
-    let t;
-    const nudge = () => {
-      clearTimeout(t);
-      t = setTimeout(() => {
-        const a = document.activeElement;
-        if (a && ["INPUT","TEXTAREA","SELECT"].includes(a.tagName)) return; // keyboard still open
-        window.scrollTo(window.scrollX, window.scrollY + 1);
-        window.scrollTo(window.scrollX, window.scrollY - 1);
-      }, 120);
-    };
-    document.addEventListener("focusout", nudge);
     const vv = window.visualViewport;
-    if (vv) vv.addEventListener("resize", nudge);
-    document.addEventListener("visibilitychange", nudge);
+    let timers = [];
+    const settle = () => {
+      const a = document.activeElement;
+      const typing = a && ["INPUT","TEXTAREA","SELECT"].includes(a.tagName);
+      if (typing && vv && window.innerHeight - vv.height > 120) return; // keyboard still open
+      window.scrollTo(0, 0);
+      document.documentElement.scrollTop = 0;
+      document.body.scrollTop = 0;
+    };
+    const queue = () => {
+      timers.forEach(clearTimeout);
+      timers = [120, 450].map(ms => setTimeout(settle, ms));
+    };
+    document.addEventListener("focusout", queue);
+    document.addEventListener("visibilitychange", queue);
+    if (vv) vv.addEventListener("resize", queue);
     return () => {
-      clearTimeout(t);
-      document.removeEventListener("focusout", nudge);
-      if (vv) vv.removeEventListener("resize", nudge);
-      document.removeEventListener("visibilitychange", nudge);
+      timers.forEach(clearTimeout);
+      document.removeEventListener("focusout", queue);
+      document.removeEventListener("visibilitychange", queue);
+      if (vv) vv.removeEventListener("resize", queue);
     };
   }, []);
 
@@ -9476,10 +9483,10 @@ function AuthenticatedApp() {
   ];
 
   return (
-    <div className="crm-shell" style={{ fontFamily:"'Inter',system-ui,sans-serif", background:"#F8FAFC", minHeight:"100vh", margin:"0 auto" }}>
+    <div className="crm-frame" style={{ fontFamily:"'Inter',system-ui,sans-serif" }}>
       <ResponsiveStyles device={device} />
       {/* Header */}
-      <div style={{ background:"#1E3A5F", padding: device==="phone" ? "14px 18px" : "12px 18px", position:"sticky", top:0, zIndex:50, display:"flex", alignItems:"center", justifyContent:"space-between" }}>
+      <div className="crm-shell" style={{ flexShrink:0, width:"100%", margin:"0 auto", background:"#1E3A5F", padding: device==="phone" ? "14px 18px" : "12px 18px", position:"sticky", top:0, zIndex:50, display:"flex", alignItems:"center", justifyContent:"space-between" }}>
         <div style={{ display:"flex", alignItems:"center", gap:12 }}>
           {!["dashboard","customers","jobs","invoices","calendar"].includes(view.screen) && (
             <button onClick={() => setView({ screen:tab })} style={{ background:"rgba(255,255,255,.15)", border:"none", borderRadius:8, padding:"8px 12px", color:"#fff", cursor:"pointer", fontSize:22 }}>‹</button>
@@ -9500,7 +9507,8 @@ function AuthenticatedApp() {
       </div>
 
       {/* Content */}
-      <div style={{ padding:"16px 16px 110px" }}>
+      <div className="crm-scroll">
+      <div className="crm-shell" style={{ padding:"16px 16px 32px", margin:"0 auto" }}>
         <CalendarPrompt data={data} />
         <SageAutoSync data={data} />
         <PlateLaterReader />
@@ -9534,12 +9542,13 @@ function AuthenticatedApp() {
         {view.screen==="newInspection"     && <InspectionForm  data={data} setView={setView} prefillCustomerId={view.prefillCustomerId} prefillDate={view.prefillDate} />}
         {view.screen==="inspectionDetail"  && <InspectionDetail data={data} id={view.id} setView={setView} from={view.from} />}
       </div>
+      </div>
 
       {view.screen==="newJob" && <JobForm data={data} prefill={view.prefill} onClose={() => setView({ screen:"jobs" })} />}
 
       <UpdateNotice />
       {/* Bottom Nav */}
-      <div className="crm-shell" style={{ position:"fixed", bottom:0, left:0, right:0, margin:"0 auto", width:"100%", background:"#fff", borderTop:"1px solid #E5E7EB", display:"flex", zIndex:50 }}>
+      <div className="crm-shell" style={{ position:"relative", flexShrink:0, margin:"0 auto", width:"100%", background:"#fff", borderTop:"1px solid #E5E7EB", display:"flex", zIndex:50 }}>
         {tabs.map(t => {
           const active = tab===t.id;
           return (
