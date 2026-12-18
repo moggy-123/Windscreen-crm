@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
+import { createPortal } from "react-dom";
 import { pullFromCloud, pushOne, deleteRecord, supabase, uploadPhoto, deletePhoto, signIn, signOut, getSession, onAuthChange } from "./supabase";
 
 const DB_KEY = "wscrm_data";
@@ -81,7 +82,7 @@ const RETURN_VIEW_KEY = "wscrm_return_view";
 
 // Bump this every time a new version is shipped, so it's obvious from the app
 // itself (Home screen footer + Settings) whether a deploy actually landed.
-const BUILD_NUMBER = "B213 · 17 Dec 2026";
+const BUILD_NUMBER = "B214 · 18 Dec 2026";
 // Not VAT registered, so the "Apply 20% VAT" tickbox is hidden on invoices.
 // If you become VAT registered, change false to true and the tickbox comes back.
 const VAT_REGISTERED = false;
@@ -848,21 +849,24 @@ function Btn({ children, onClick, variant="primary", size="md", disabled, style:
 function Card({ children, onClick, style: extra }) {
   return <div onClick={onClick} style={{ background:"#fff", borderRadius:12, padding:"14px 16px", boxShadow:"0 1px 3px rgba(0,0,0,.07)", marginBottom:10, cursor:onClick?"pointer":"default", border:"1px solid #F3F4F6", ...extra }}>{children}</div>;
 }
+// Drawn straight onto the page body (a "portal") so it always sits above the
+// bottom nav bar — otherwise the nav can cover the Send/Save buttons on iPhone.
 function Modal({ title, onClose, children }) {
-  return (
-    <div style={{ position:"fixed", inset:0, background:"rgba(0,0,0,.45)", zIndex:100, display:"flex", alignItems:"flex-end", justifyContent:"center" }}>
-      <div className="crm-shell" style={{ background:"#fff", borderRadius:"20px 20px 0 0", width:"100%", maxHeight:"90vh", display:"flex", flexDirection:"column" }}>
+  return createPortal(
+    <div style={{ position:"fixed", inset:0, background:"rgba(0,0,0,.45)", zIndex:1000, display:"flex", alignItems:"flex-end", justifyContent:"center" }}>
+      <div className="crm-shell" style={{ background:"#fff", borderRadius:"20px 20px 0 0", width:"100%", maxHeight:"85dvh", display:"flex", flexDirection:"column" }}>
         <div style={{ padding:"20px 20px 0", flexShrink:0 }}>
           <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:18 }}>
             <h3 style={{ margin:0, fontSize:18, fontWeight:700, color:"#111827" }}>{title}</h3>
             <button onClick={onClose} style={{ background:"#F3F4F6", border:"none", borderRadius:99, width:32, height:32, cursor:"pointer", fontSize:18, color:"#6B7280" }}>×</button>
           </div>
         </div>
-        <div style={{ overflowY:"auto", padding:"0 20px 20px", flex:1 }}>
+        <div style={{ overflowY:"auto", WebkitOverflowScrolling:"touch", padding:"0 20px calc(env(safe-area-inset-bottom, 0px) + 24px)", flex:1 }}>
           {children}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
 
