@@ -82,7 +82,7 @@ const RETURN_VIEW_KEY = "wscrm_return_view";
 
 // Bump this every time a new version is shipped, so it's obvious from the app
 // itself (Home screen footer + Settings) whether a deploy actually landed.
-const BUILD_NUMBER = "B214 · 18 Dec 2026";
+const BUILD_NUMBER = "B215 · 27 Dec 2026";
 // Not VAT registered, so the "Apply 20% VAT" tickbox is hidden on invoices.
 // If you become VAT registered, change false to true and the tickbox comes back.
 const VAT_REGISTERED = false;
@@ -1299,6 +1299,9 @@ function Dashboard({ data, setView, notifStatus, requestNotifications }) {
       </div>
       <div style={{ marginTop:10 }}>
         <Btn onClick={() => setView({ screen:"inspections" })} variant="ghost" style={{ width:"100%", justifyContent:"center" }}>🔍 Site Inspections</Btn>
+      </div>
+      <div style={{ marginTop:10 }}>
+        <Btn onClick={() => setView({ screen:"photoShowcase" })} variant="ghost" style={{ width:"100%", justifyContent:"center" }}>📸 Photo Showcase</Btn>
       </div>
       <div style={{ marginTop:10 }}>
         <Btn onClick={() => setView({ screen:"settings" })} variant="ghost" style={{ width:"100%", justifyContent:"center" }}>⚙️ Settings</Btn>
